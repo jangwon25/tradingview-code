@@ -1,0 +1,98 @@
+//@version=5
+strategy("RSI Divergence (Full History Fix)", 
+     overlay=false, 
+     initial_capital=1000,
+     commission_type=strategy.commission.percent,
+     commission_value=0.05,
+     process_orders_on_close=true,
+     default_qty_type=strategy.percent_of_equity,
+     default_qty_value=100,
+     // [수정] 과거 다이버전스 라인을 더 많이 유지하도록 설정 (최대 500개)
+     max_lines_count = 500)
+
+// ==========================================
+// 0. 날짜 필터 설정
+// ==========================================
+gp_date = "백테스트 기간 설정"
+startDate = input.time(timestamp("2023-03-11 00:00:00"), "시작 날짜", group=gp_date)
+endDate   = input.time(timestamp("2024-03-11 23:59:59"), "종료 날짜", group=gp_date)
+
+isWithinRange() => time >= startDate and time <= endDate
+
+// =========================
+// 1. RSI 및 하단 패널 시각화
+// =========================
+rsiLength = input.int(7, "RSI 기간", minval=1)
+rsi = ta.rsi(close, rsiLength)
+
+plot(rsi, "RSI", color=color.purple, linewidth=2) 
+hline(70, "Overbought", color=color.red, linestyle=hline.style_dashed)
+hline(30, "Oversold", color=color.green, linestyle=hline.style_dashed)
+hline(50, "Middle", color=color.gray, linestyle=hline.style_dotted)
+
+// =========================
+// 2. 피봇 포인트 및 변수
+// =========================
+lbL = 1
+lbR = 3
+
+pivotLow  = ta.pivotlow(rsi, lbL, lbR)
+pivotHigh = ta.pivothigh(rsi, lbL, lbR)
+
+var float lastLowPrice = na
+var float lastLowRSI   = na
+var int   lastLowIdx   = na
+
+var float lastHighPrice = na
+var float lastHighRSI   = na
+var int   lastHighIdx   = na
+
+longSignal = false
+shortSignal = false
+
+// =========================
+// 3. 다이버전스 감지 및 라인 생성
+// =========================
+if not na(pivotLow)
+    // 다이버전스 감지 시점에 선을 그림
+    if not na(lastLowPrice) and (low[lbR] <= lastLowPrice) and (rsi[lbR] > lastLowRSI)
+        longSignal := true
+        line.new(lastLowIdx, lastLowRSI, bar_index[lbR], rsi[lbR], color=color.green, width=2)
+        
+    // 다음 비교를 위해 현재 피봇 정보를 저장 (isWithinRange와 무관하게 데이터를 쌓아야 연속성 유지)
+    lastLowPrice := low[lbR]
+    lastLowRSI   := rsi[lbR]
+    lastLowIdx   := bar_index[lbR]
+
+if not na(pivotHigh)
+    if not na(lastHighPrice) and (high[lbR] >= lastHighPrice) and (rsi[lbR] < lastHighRSI)
+        shortSignal := true
+        line.new(lastHighIdx, lastHighRSI, bar_index[lbR], rsi[lbR], color=color.red, width=2)
+
+    lastHighPrice := high[lbR]
+    lastHighRSI   := rsi[lbR]
+    lastHighIdx   := bar_index[lbR]
+
+// =========================
+// 4. 전략 진입 및 청산
+// =========================
+TP = 0.328
+SL = 0.029
+
+if (longSignal and isWithinRange())
+    strategy.entry("LONG", strategy.long)
+
+if (shortSignal and isWithinRange())
+    strategy.entry("SHORT", strategy.short)
+
+strategy.exit("LX", "LONG", limit=strategy.position_avg_price * (1 + TP), stop=strategy.position_avg_price * (1 - SL))
+strategy.exit("SX", "SHORT", limit=strategy.position_avg_price * (1 - TP), stop=strategy.position_avg_price * (1 + SL))
+
+if (not isWithinRange())
+    strategy.close_all("Out of Range")
+
+// =========================
+// 5. 패널 신호 시각화 (오류 없는 위치 설정)
+// =========================
+plotshape(longSignal, "Bullish Div", shape.triangleup, location.bottom, color.green, size=size.small, offset=-lbR)
+plotshape(shortSignal, "Bearish Div", shape.triangledown, location.top, color.red, size=size.small, offset=-lbR)
